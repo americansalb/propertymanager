@@ -1,36 +1,60 @@
 import Link from "next/link";
 import type { AttentionItem, SetupState } from "@/lib/attention";
-import type { Pulse } from "@/lib/services/dashboard";
-import { formatCents } from "@/lib/money";
-import { Button, Stat, StepMark } from "@/components/ui";
+import type { Pulse, RentPulse } from "@/lib/services/dashboard";
+import { Button, RowCard, RowLink, StepMark } from "@/components/ui";
 import { IconChevronRight } from "@/components/icons";
 import { CreateSampleButton, RemoveSampleButton } from "./sample-buttons";
 
-// ── The three numbers ───────────────────────────────────────────────────────
+// ── The places, each with the one number that matters ──────────────────────
 
-export function PulseBar({ pulse }: { pulse: Pulse }) {
+/**
+ * Where the rest lives, as rows that lead there. Each row carries the one
+ * number worth knowing before opening it. Rent has the green block above.
+ */
+export function PlacesCard({
+  pulse,
+  rent,
+  propertyCount,
+}: {
+  pulse: Pulse;
+  rent: RentPulse;
+  propertyCount: number;
+}) {
+  const vacant = pulse.unitCount - pulse.occupiedCount;
   return (
-    <section className="mt-5 rounded-2xl border border-stone-200 bg-white p-5 sm:p-6">
-      <dl className="grid gap-5 sm:grid-cols-3">
-        <Stat label="Rent each month" value={formatCents(pulse.leaseRentTotalCents)} />
-        <Stat
-          label="Lived in"
-          value={`${pulse.occupiedCount} of ${pulse.unitCount}`}
-          unit={pulse.unitCount === 1 ? "unit" : "units"}
+    <RowCard>
+      <li>
+        <RowLink
+          href="/landlord/tenants"
+          title="Tenants"
+          sub={
+            rent.tenantCount === 0
+              ? "Nobody is on a lease yet"
+              : `${rent.tenantCount} ${rent.tenantCount === 1 ? "person" : "people"} in ${pulse.occupiedCount} of ${pulse.unitCount} ${pulse.unitCount === 1 ? "home" : "homes"}`
+          }
+          note={vacant > 0 ? `${vacant} vacant` : undefined}
+          tone={vacant > 0 ? "copper" : "stone"}
         />
-        <Stat
-          label="Open repairs"
-          value={pulse.openMaintenance === 0 ? "None" : pulse.openMaintenance}
-          note={
-            pulse.openMaintenance > 0 ? (
-              <Link href="/landlord/maintenance" className="font-medium text-patina underline">
-                See them
-              </Link>
-            ) : undefined
+      </li>
+      <li>
+        <RowLink
+          href="/landlord/maintenance"
+          title="Repairs"
+          sub={
+            pulse.openMaintenance === 0
+              ? "Nothing is open"
+              : `${pulse.openMaintenance} open`
           }
         />
-      </dl>
-    </section>
+      </li>
+      <li>
+        <RowLink
+          href="/landlord/properties"
+          title="Properties"
+          sub={`${propertyCount} ${propertyCount === 1 ? "property" : "properties"}, ${pulse.unitCount} ${pulse.unitCount === 1 ? "home" : "homes"}`}
+        />
+      </li>
+    </RowCard>
   );
 }
 

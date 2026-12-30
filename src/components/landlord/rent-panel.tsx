@@ -6,12 +6,21 @@ import { formatCents } from "@/lib/money";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
 import { buttonCls, inputCls } from "@/components/ui";
 import { ConfirmButton, useToast } from "@/components/ui-feedback";
+import { ArrivedButtons } from "./arrived-buttons";
 
 export type RentView = {
   leaseId: string;
   balanceCents: number;
   pastDueCents: number;
   charges: Array<{ id: string; description: string; openCents: number; dueDate: string; overdue: boolean }>;
+  /** Money on its way: said to be sent, or a bank payment clearing. */
+  pending: Array<{
+    id: string;
+    amountCents: number;
+    method: string;
+    startedOn: string;
+    kind: "reported" | "bank";
+  }>;
   payments: Array<{
     id: string;
     amountCents: number;
@@ -102,7 +111,7 @@ export function RentPanel({ rent, tenantFirstName }: { rent: RentView; tenantFir
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-sm text-stone-500">{owes ? `${who} owe${who === "They" ? "" : "s"}` : "Owed right now"}</p>
-          <p className="text-3xl font-semibold tabular-nums tracking-tight text-stone-900">
+          <p className="mt-0.5 text-5xl font-semibold tabular-nums tracking-tight text-stone-900">
             {formatCents(rent.balanceCents)}
           </p>
           {rent.pastDueCents > 0 ? (
@@ -221,6 +230,42 @@ export function RentPanel({ rent, tenantFirstName }: { rent: RentView; tenantFir
             It pays the oldest rent first. {tenantFirstName ?? "Your tenant"} sees it on their rent page.
           </p>
         </div>
+      )}
+
+      {rent.pending.length > 0 && (
+        <ul className="mt-4 divide-y divide-stone-100 border-t border-stone-100">
+          {rent.pending.map((p) => (
+            <li
+              key={p.id}
+              className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+            >
+              <span className="min-w-0">
+                <span className="flex items-center gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 shrink-0 rounded-full ${p.kind === "reported" ? "bg-copper" : "bg-stone-300"}`}
+                  />
+                  <span className="text-base font-medium text-stone-900">
+                    {p.kind === "reported"
+                      ? `${who === "They" ? "They say they" : `${who} says they`} sent `
+                      : "Bank payment of "}
+                    <span className="tabular-nums">{formatCents(p.amountCents)}</span>
+                  </span>
+                </span>
+                <span className="mt-0.5 block pl-[18px] text-sm text-stone-600">
+                  {p.kind === "reported"
+                    ? `${p.method}, ${day(p.startedOn)}. Did it arrive?`
+                    : `Started ${day(p.startedOn)}. It takes about four business days to clear.`}
+                </span>
+              </span>
+              {p.kind === "reported" && (
+                <span className="pl-[18px] sm:pl-0">
+                  <ArrivedButtons paymentId={p.id} />
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
 
       {rent.charges.length > 0 && (

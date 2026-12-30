@@ -83,6 +83,22 @@ export function rentChargeForPeriod(lease: LeaseForBilling, asOf: Date): ChargeS
   };
 }
 
+/** Rent shows up this many days before it is due, so it can be paid early. */
+export const RENT_LEAD_DAYS = 10;
+
+/** Next month's RENT charge, once its due date is within the lead time. */
+export function upcomingRentCharge(
+  lease: LeaseForBilling,
+  asOf: Date,
+  leadDays: number = RENT_LEAD_DAYS,
+): ChargeSpec | null {
+  const nextMonth = new Date(Date.UTC(asOf.getUTCFullYear(), asOf.getUTCMonth() + 1, 1));
+  const spec = rentChargeForPeriod(lease, nextMonth);
+  if (!spec) return null;
+  const daysAway = (spec.dueDate.getTime() - startOfDayUTC(asOf).getTime()) / 86_400_000;
+  return daysAway <= leadDays ? spec : null;
+}
+
 export type ChargeView = {
   type?: string;
   status: string;
@@ -143,6 +159,27 @@ export function summarizeBilling(charges: ChargeView[], asOf: Date): BillingSumm
     nextDueDate: next ? next.dueDate : null,
     nextDueCents,
   };
+}
+
+/**
+ * Money already on its way: a bank payment that has not cleared, or money a
+ * tenant said they sent. Rent it covers is not late, as long as it was
+ * started within the grace period.
+ */
+export type PendingMoney = { amountCents: number; startedOn: Date };
+
+export function coveredByPending(
+  rent: Pick<ChargeView, "status" | "amountCents" | "amountPaidCents" | "dueDate">,
+  graceDays: number,
+  pending: PendingMoney[],
+): boolean {
+  const open = chargeOpenCents(rent);
+  if (open <= 0) return true;
+  const graceEnd = addDaysUTC(startOfDayUTC(rent.dueDate), Math.max(0, graceDays)).getTime();
+  const onTime = pending
+    .filter((p) => startOfDayUTC(p.startedOn).getTime() <= graceEnd)
+    .reduce((sum, p) => sum + p.amountCents, 0);
+  return onTime >= open;
 }
 
 /** The late fee a still-open overdue RENT charge should incur, or null. */

@@ -1,7 +1,10 @@
 import { prisma } from "@/lib/db";
 import type { OrgCtx } from "@/lib/authz/api";
 import {
+  buildConfirmItems,
   buildLateRentItems,
+  buildMessageItems,
+  buildPaySetupItem,
   buildQuoteItems,
   buildSampleItem,
   buildVacancyItems,
@@ -11,7 +14,9 @@ import {
   type SetupState,
 } from "@/lib/attention";
 import { findSample } from "@/lib/services/sample";
-import { getOrgLateRent } from "@/lib/services/charges";
+import { keepChargesCurrent } from "@/lib/services/charges";
+import { getRentOverview, listTenants, tenantTitle } from "@/lib/services/tenants";
+import { getPaySettings } from "@/lib/services/pay-settings";
 import { quoteCeilingCents } from "@/lib/quotes";
 
 export type Pulse = {
@@ -37,15 +42,27 @@ export type PortfolioProperty = {
   units: Array<{ id: string; status: string }>;
 };
 
+/** This month's rent in three numbers. */
+export type RentPulse = {
+  monthInCents: number;
+  lateCents: number;
+  dueCents: number;
+  /** People on a current lease. */
+  tenantCount: number;
+};
+
 export type DashboardData = {
   pulse: Pulse;
+  rent: RentPulse;
   setup: SetupState;
   items: AttentionItem[];
   portfolio: PortfolioProperty[];
 };
 
 export async function getDashboard(ctx: OrgCtx): Promise<DashboardData> {
-  const [propertyCount, units, openMaintenance, sample, portfolio, tenantInvites, tenantsJoined, lateRent, leaseRent, quoted] =
+  // What is owed has to be right even if the background tick has not run.
+  await keepChargesCurrent({ orgId: ctx.orgId });
+  const [propertyCount, units, openMaintenance, sample, portfolio, tenantInvites, tenantsJoined, rent, tenants, paySettings, leaseRent, quoted] =
     await Promise.all([
     prisma.property.count({ where: { orgId: ctx.orgId } }),
     prisma.unit.findMany({
@@ -85,7 +102,9 @@ export async function getDashboard(ctx: OrgCtx): Promise<DashboardData> {
     }),
     prisma.invitation.count({ where: { orgId: ctx.orgId, kind: "TENANT" } }),
     prisma.leaseTenant.count({ where: { lease: { orgId: ctx.orgId } } }),
-    getOrgLateRent(ctx.orgId),
+    getRentOverview(ctx),
+    listTenants(ctx),
+    getPaySettings(ctx),
     prisma.lease.aggregate({
       where: { orgId: ctx.orgId, status: "ACTIVE" },
       _sum: { monthlyRentCents: true },
@@ -150,12 +169,42 @@ export async function getDashboard(ctx: OrgCtx): Promise<DashboardData> {
     })),
   );
 
+  const living = tenants.current.filter((t) => t.names.length > 0);
   const items = sortAttention([
+    ...buildConfirmItems(rent.toConfirm),
     ...quoteItems,
-    ...buildLateRentItems(lateRent),
+    // Rent with a payment already on its way is not chased.
+    ...buildLateRentItems(
+      rent.late
+        .filter((r) => r.pendingCents < r.balanceCents)
+        .map((r) => ({
+          leaseId: r.leaseId,
+          tenantName: r.names.length > 0 ? tenantTitle(r) : null,
+          place: r.place,
+          openCents: r.pastDueCents,
+          daysLate: r.daysLate,
+        })),
+    ),
+    ...buildMessageItems(
+      living
+        .filter((t) => t.messageWaiting)
+        .map((t) => ({ leaseId: t.leaseId, who: tenantTitle(t), place: t.place })),
+    ),
+    ...(living.length > 0 && paySettings.ways.length === 0 ? [buildPaySetupItem()] : []),
     ...vacancyItems,
     ...(sample ? [buildSampleItem(sample)] : []),
   ]);
 
-  return { pulse, setup, items, portfolio };
+  return {
+    pulse,
+    rent: {
+      monthInCents: rent.monthInCents,
+      lateCents: rent.lateCents,
+      dueCents: rent.dueCents,
+      tenantCount: living.length,
+    },
+    setup,
+    items,
+    portfolio,
+  };
 }

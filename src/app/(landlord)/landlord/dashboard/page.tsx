@@ -1,14 +1,14 @@
 import { requireOrg } from "@/lib/authz";
 import { getDashboard } from "@/lib/services/dashboard";
-import { Button, Section } from "@/components/ui";
-import { AttentionList, PulseBar, SetupChain } from "@/components/landlord/dashboard-ui";
-import { PropertyRow } from "@/components/landlord/property-row";
+import { formatCents } from "@/lib/money";
+import { Hero, HeroNote, HeroProgress } from "@/components/ui";
+import { AttentionList, PlacesCard, SetupChain } from "@/components/landlord/dashboard-ui";
 
-export const metadata = { title: "Dashboard" };
+export const metadata = { title: "Home" };
 
 export default async function LandlordDashboard() {
   const session = await requireOrg("/landlord/dashboard");
-  const { pulse, setup, items, portfolio } = await getDashboard({
+  const { pulse, rent, setup, items, portfolio } = await getDashboard({
     userId: session.userId,
     orgId: session.orgId,
   });
@@ -33,32 +33,35 @@ export default async function LandlordDashboard() {
       <p className="text-sm text-stone-500">Hello, {session.firstName}</p>
       <h1 className="mt-1 text-3xl font-semibold tracking-tight text-stone-900">{headline}</h1>
       {setup.complete && needing === 0 && (
-        <p className="mt-1 text-stone-600">No late rent and no vacant units.</p>
+        <p className="mt-1 text-stone-600">
+          No late rent, nothing to confirm, and nobody waiting on you.
+        </p>
       )}
 
       {!setup.complete && <SetupChain setup={setup} showSample={!hasSample} />}
 
       {visibleItems.length > 0 && <AttentionList items={visibleItems} />}
 
-      {pulse.unitCount > 0 && <PulseBar pulse={pulse} />}
+      {rent.tenantCount > 0 && (
+        <Hero href="/landlord/rent" label="Rent in this month" value={formatCents(rent.monthInCents)}>
+          {rent.lateCents > 0 ? (
+            <HeroNote tone="needs">{formatCents(rent.lateCents)} is late</HeroNote>
+          ) : rent.dueCents > 0 ? (
+            <HeroNote>Nothing is late</HeroNote>
+          ) : (
+            <HeroNote>All rent is in</HeroNote>
+          )}
+          <HeroProgress
+            inCents={rent.monthInCents}
+            owedCents={rent.lateCents + rent.dueCents}
+            inLabel="Came in"
+            owedLabel="Still owed"
+          />
+        </Hero>
+      )}
 
-      {portfolio.length > 0 && (
-        <Section
-          title={portfolio.length === 1 ? "Your property" : "Your properties"}
-          aside={
-            <Button href="/landlord/properties/new" variant="secondary" size="sm">
-              Add a property
-            </Button>
-          }
-        >
-          <ul className="divide-y divide-stone-100">
-            {portfolio.map((p) => (
-              <li key={p.id}>
-                <PropertyRow property={p} />
-              </li>
-            ))}
-          </ul>
-        </Section>
+      {pulse.unitCount > 0 && (
+        <PlacesCard pulse={pulse} rent={rent} propertyCount={portfolio.length} />
       )}
     </div>
   );

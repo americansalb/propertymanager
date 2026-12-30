@@ -8,6 +8,7 @@ import { tenantLeaseTerms, type TenantLeaseTerms } from "@/lib/leases";
  */
 
 export type TenantHome = {
+  orgId: string;
   orgName: string;
   unitNumber: string;
   unit: { bedrooms: number | null; bathrooms: number | null; squareFeet: number | null };
@@ -60,7 +61,7 @@ export async function getTenantHome(userId: string): Promise<TenantHome | null> 
                       portraitBody: true,
                       portraitRoof: true,
                       portraitAccent: true,
-                      org: { select: { name: true } },
+                      org: { select: { id: true, name: true } },
                       units: { select: { status: true } },
                     },
                   },
@@ -84,6 +85,7 @@ export async function getTenantHome(userId: string): Promise<TenantHome | null> 
   const { unit } = lease;
   const property = unit.property;
   return {
+    orgId: property.org.id,
     orgName: property.org.name,
     unitNumber: unit.unitNumber,
     unit: {
