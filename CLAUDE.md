@@ -56,8 +56,7 @@ copper home; `LogoMark` + `Wordmark` components; iron/copper/patina tokens in
 `globals.css` @theme) + 1.3 (tenant invites +
 leases: lease panel on the unit page, invite links with optional Resend
 email, public accept page, tenant home behind one shareWithTenant switch).
-Next: 1.4 charges → 1.5 maintenance wizard → 1.6 rent via Stripe Connect
-(landlords = Connect accounts; escrow = separate charges & transfers) → 1.7
+1.4 charges, 1.5 repairs and 1.6 rent (below) are built. Next: 1.7
 emails/polish. Phase 2 = marketplace. Old codebase: `archive/main-2026-06-09`.
 
 Quotes from the owner's own repair people (built, founder direction Nov 2026):
@@ -106,3 +105,32 @@ price or range and a time; the owner says yes; the winner gets the address
 and joins the owner's repair people. takeRateBps is 0: no money moves.
 Also built: forgot password (`/forgot`, `/reset/[token]`) and recording rent
 received outside the app (`src/lib/payments.ts`, `services/rent.ts`).
+
+Paying rent (built Dec 2026). Owner nav is Home, Rent, Tenants, Repairs,
+Properties (Messages lives on each tenant's page and `/landlord/messages`).
+Owners say how they take rent on `/landlord/rent/ways`: Zelle, a check, a
+way of their own, and a bank payment. A way is offered once its details are
+filled in, never by a stored switch (`src/lib/pay-ways.ts`). Tenants pay
+from `/tenant/payments/pay`.
+- Zelle, check, own way: the tenant sends the money themselves and taps
+  "I sent it". That is a `Payment` with status PROCESSING ("on its way"):
+  it counts toward nothing until the owner taps "It arrived" on
+  `/landlord/rent`, but nobody is asked to pay the same money twice. The
+  owner writing down the same amount by hand confirms it instead of
+  doubling it.
+- Bank payment (ACH): Stripe Connect, a Standard account per owner, direct
+  charges through hosted Checkout, so the money and the processor's fee
+  sit on the owner's own account and never pass through ours
+  (`src/lib/bank-pay.ts`, `services/bank-pay.ts`, signed messages at
+  `/api/v1/webhooks/stripe`). Off until `STRIPE_SECRET_KEY` and
+  `STRIPE_CONNECT_WEBHOOK_SECRET` are set; the card is hidden without
+  them. `Organization.bankFeePaidBy` says who pays the 0.8% (max $5) fee;
+  a tenant is only ever asked for it while a free way is also on
+  (`feePayerFor`). Tried end to end against a local stand-in only
+  (`STRIPE_API_HOST`, dev only): it still needs one run in Stripe test
+  mode before real money.
+- All money lands the same way (`settleOnCharges`): oldest charge first, a
+  late fee wiped when the money was sent on time. Rent shows 10 days
+  before it is due, pages keep charges current without the tick
+  (`keepChargesCurrent`), and rent first written down after it was already
+  late never gets a late fee.

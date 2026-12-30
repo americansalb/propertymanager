@@ -4,7 +4,8 @@ import { getTenantHome } from "@/lib/services/tenant";
 import { getTenantBilling, keepChargesCurrent } from "@/lib/services/charges";
 import { getTenantPayments, getTenantPending } from "@/lib/services/rent";
 import { getTenantPayOptions } from "@/lib/services/pay-settings";
-import { payableCents, wayLabel } from "@/lib/pay-ways";
+import { noteBankReturn } from "@/lib/services/bank-pay";
+import { listWays, payableCents } from "@/lib/pay-ways";
 import { formatCents } from "@/lib/money";
 import { formatLeaseDate, formatShortDate } from "@/lib/leases";
 import { Hero, HeroNote, ListCard, ListHeading, Pill, heroButtonCls } from "@/components/ui";
@@ -13,8 +14,13 @@ import { TakeBackButton } from "@/components/tenant/take-back-button";
 
 export const metadata = { title: "Rent" };
 
-export default async function TenantPayments() {
+type Props = { searchParams: Promise<{ bank?: string }> };
+
+export default async function TenantPayments({ searchParams }: Props) {
   const session = await requireRole("TENANT", "/tenant/payments");
+  // Back from the bank step: show the payment on its way straight away.
+  const { bank } = await searchParams;
+  if (bank) await noteBankReturn(session.userId, bank);
   const home = await getTenantHome(session.userId);
   const ended = home ? home.leaseStatus === "ENDED" || home.leaseStatus === "TERMINATED" : false;
   const active = home?.leaseStatus === "ACTIVE";
@@ -34,7 +40,6 @@ export default async function TenantPayments() {
   const onItsWay = pending.reduce((s, p) => s + p.amountCents, 0);
   const left = payableCents(balance, onItsWay);
   const canPay = active && left > 0 && (options?.ways.length ?? 0) > 0;
-  const wayNames = options ? options.ways.map((w) => wayLabel(w, options)) : [];
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -76,11 +81,7 @@ export default async function TenantPayments() {
                   {left < balance ? `Pay the other ${formatCents(left)}` : "Pay rent"}
                 </Link>
                 <p className="mt-3 text-sm text-white/70">
-                  {home.orgName} takes{" "}
-                  {wayNames.length === 1
-                    ? wayNames[0]
-                    : `${wayNames.slice(0, -1).join(", ")} or ${wayNames.at(-1)}`}
-                  .
+                  {home.orgName} takes {options ? listWays(options.ways, options) : ""}.
                 </p>
               </div>
             ) : (
@@ -104,7 +105,7 @@ export default async function TenantPayments() {
                       <div className="min-w-0 flex-1">
                         <p className="text-base font-semibold text-stone-900">
                           <span className="tabular-nums">{formatCents(p.amountCents)}</span> by{" "}
-                          {p.method}
+                          {p.kind === "bank" ? "bank payment" : p.method}
                         </p>
                         <p className="text-sm text-stone-500">
                           {p.kind === "reported"

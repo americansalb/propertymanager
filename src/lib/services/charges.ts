@@ -4,6 +4,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { applyCredits } from "@/lib/services/rent";
 import {
   rentChargeForPeriod,
   upcomingRentCharge,
@@ -166,6 +167,8 @@ export async function applyLateFees(
  */
 export async function keepChargesCurrent(scope: BillingScope, asOf: Date = new Date()): Promise<void> {
   await generateRentCharges(asOf, scope);
+  // Money already here goes on the new rent before anything is called late.
+  await applyCredits(scope);
   await applyLateFees(asOf, scope);
 }
 

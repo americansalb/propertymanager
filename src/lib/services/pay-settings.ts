@@ -6,7 +6,7 @@
 import { prisma } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import type { OrgCtx } from "@/lib/authz/api";
-import { offeredWays, type PaySettings, type PayWay } from "@/lib/pay-ways";
+import { feePayerFor, offeredWays, type PaySettings, type PayWay } from "@/lib/pay-ways";
 import { getBankStatus, type BankStatus } from "@/lib/services/bank-status";
 import type { PaySettingsPatch } from "@/lib/validation/pay-settings";
 
@@ -56,5 +56,11 @@ export async function getTenantPayOptions(orgId: string): Promise<TenantPayOptio
     getBankStatus(orgId),
   ]);
   const { name, ...settings } = org;
-  return { ...settings, ways: offeredWays(settings, bank.ready), orgName: name };
+  return {
+    ...settings,
+    // Who really pays: a tenant only ever pays the fee while a free way is on.
+    bankFeePaidBy: feePayerFor(settings),
+    ways: offeredWays(settings, bank.ready),
+    orgName: name,
+  };
 }

@@ -3,6 +3,8 @@ import {
   bankCharge,
   bankFeeOnTop,
   bankFeeWithin,
+  feePayerFor,
+  listWays,
   offeredWays,
   payableCents,
   wayLabel,
@@ -81,5 +83,20 @@ describe("payableCents", () => {
     expect(payableCents(185_000, 0)).toBe(185_000);
     expect(payableCents(185_000, 100_000)).toBe(85_000);
     expect(payableCents(185_000, 200_000)).toBe(0);
+  });
+});
+
+describe("feePayerFor and listWays", () => {
+  const asked: PaySettings = { ...none, bankFeePaidBy: "TENANT" };
+  it("only asks a tenant for the fee while a free way is on", () => {
+    expect(feePayerFor(asked)).toBe("OWNER");
+    expect(feePayerFor({ ...asked, zelleContact: "a@b.co" })).toBe("TENANT");
+    expect(feePayerFor({ ...asked, zelleContact: "a@b.co", bankFeePaidBy: "OWNER" })).toBe("OWNER");
+  });
+  it("names the ways the way a sentence would", () => {
+    expect(listWays(["zelle"], none)).toBe("Zelle");
+    expect(listWays(["bank", "zelle", "check"], none)).toBe("bank payment, Zelle or check");
+    expect(listWays(["check", "other"], { otherPayLabel: "Venmo" })).toBe("check or Venmo");
+    expect(listWays([], none)).toBe("");
   });
 });

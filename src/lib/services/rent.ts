@@ -171,6 +171,87 @@ export async function settleOnCharges(
   };
 }
 
+/**
+ * Take a payment's money back off the charges it paid: a matching negative
+ * row per charge, and the charges owe again. Used when a payment is undone
+ * or a bank takes one back.
+ */
+export async function takeOffCharges(tx: Tx, paymentId: string): Promise<void> {
+  const rows = await tx.paymentAllocation.findMany({ where: { paymentId } });
+  // Net out per charge, in case a charge ever got more than one row.
+  const perCharge = new Map<string, number>();
+  for (const a of rows) {
+    perCharge.set(a.chargeId, (perCharge.get(a.chargeId) ?? 0) + a.amountCents);
+  }
+  for (const [chargeId, net] of perCharge) {
+    if (net <= 0) continue;
+    await tx.paymentAllocation.create({ data: { paymentId, chargeId, amountCents: -net } });
+    const c = await tx.charge.findUniqueOrThrow({ where: { id: chargeId } });
+    const paid = Math.max(0, c.amountPaidCents - net);
+    await tx.charge.update({
+      where: { id: chargeId },
+      data: {
+        amountPaidCents: paid,
+        status: c.status === "VOID" ? "VOID" : statusAfter(c.amountCents, paid),
+      },
+    });
+  }
+}
+
+/**
+ * A bank payment can clear for more than is still owed (the owner wrote the
+ * same rent down by hand while it was clearing). The extra stays with the
+ * payment and goes on the next charge as soon as there is one.
+ */
+export async function applyCredits(scope: { orgId?: string; leaseId?: string }): Promise<number> {
+  const payments = await prisma.payment.findMany({
+    where: {
+      provider: "STRIPE",
+      status: "SUCCEEDED",
+      voidedAt: null,
+      leaseId: scope.leaseId ?? { not: null },
+      ...(scope.orgId ? { orgId: scope.orgId } : {}),
+    },
+    select: {
+      id: true,
+      leaseId: true,
+      amountCents: true,
+      paidAt: true,
+      createdAt: true,
+      allocations: { select: { amountCents: true } },
+    },
+  });
+  let applied = 0;
+  for (const p of payments) {
+    const spare = p.amountCents - p.allocations.reduce((sum, a) => sum + a.amountCents, 0);
+    if (spare <= 0 || !p.leaseId) continue;
+    const leaseId = p.leaseId;
+    await prisma.$transaction(async (tx) => {
+      await lockLease(tx, leaseId);
+      // Read again under the lock: another page load may have used it.
+      const rows = await tx.paymentAllocation.aggregate({
+        where: { paymentId: p.id },
+        _sum: { amountCents: true },
+      });
+      const left = p.amountCents - (rows._sum.amountCents ?? 0);
+      if (left <= 0) return;
+      const lease = await tx.lease.findUniqueOrThrow({
+        where: { id: leaseId },
+        select: { lateFeeGraceDays: true },
+      });
+      const settled = await settleOnCharges(tx, {
+        paymentId: p.id,
+        leaseId,
+        amountCents: left,
+        receivedOn: p.paidAt ?? p.createdAt,
+        graceDays: lease.lateFeeGraceDays,
+      });
+      if (settled.remainderCents < left) applied++;
+    });
+  }
+  return applied;
+}
+
 /** The owner cannot take in more than is owed: there is nowhere to put it. */
 function refuseExtra(settled: { remainderCents: number; owedCents: number }) {
   if (settled.owedCents === 0) {
@@ -335,7 +416,6 @@ export async function recordOfflinePayment(ctx: OrgCtx, leaseId: string, input: 
 export async function voidOfflinePayment(ctx: OrgCtx, paymentId: string) {
   const payment = await prisma.payment.findFirst({
     where: { id: paymentId, orgId: ctx.orgId },
-    include: { allocations: true },
   });
   if (!payment) throw new NotFoundError("Payment not found.");
   if (payment.provider !== "OFFLINE") {
@@ -346,12 +426,6 @@ export async function voidOfflinePayment(ctx: OrgCtx, paymentId: string) {
   }
   if (payment.voidedAt) throw new ConflictError("This payment was already undone.");
 
-  // Net out per charge, in case a charge ever got more than one row.
-  const perCharge = new Map<string, number>();
-  for (const a of payment.allocations) {
-    perCharge.set(a.chargeId, (perCharge.get(a.chargeId) ?? 0) + a.amountCents);
-  }
-
   await prisma.$transaction(async (tx) => {
     if (payment.leaseId) await lockLease(tx, payment.leaseId);
     const claimed = await tx.payment.updateMany({
@@ -359,21 +433,7 @@ export async function voidOfflinePayment(ctx: OrgCtx, paymentId: string) {
       data: { voidedAt: new Date(), voidedByUserId: ctx.userId },
     });
     if (claimed.count === 0) throw new ConflictError("This payment was already undone.");
-    for (const [chargeId, net] of perCharge) {
-      if (net <= 0) continue;
-      await tx.paymentAllocation.create({
-        data: { paymentId: payment.id, chargeId, amountCents: -net },
-      });
-      const c = await tx.charge.findUniqueOrThrow({ where: { id: chargeId } });
-      const paid = Math.max(0, c.amountPaidCents - net);
-      await tx.charge.update({
-        where: { id: chargeId },
-        data: {
-          amountPaidCents: paid,
-          status: c.status === "VOID" ? "VOID" : statusAfter(c.amountCents, paid),
-        },
-      });
-    }
+    await takeOffCharges(tx, payment.id);
   });
 
   void audit({
@@ -453,7 +513,7 @@ export async function tenantLeaseForRent(userId: string) {
   return { lease, tenant: profile.user };
 }
 
-async function ownersOf(orgId: string): Promise<string[]> {
+export async function ownersOf(orgId: string): Promise<string[]> {
   const members = await prisma.membership.findMany({
     where: { orgId, role: { in: ["OWNER", "MANAGER"] } },
     select: { userId: true },

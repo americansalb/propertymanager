@@ -46,14 +46,18 @@ export default async function LandlordRent() {
   const confirmCount = rent.toConfirm.length;
 
   const owedCents = rent.lateCents + rent.dueCents;
+  // Late, and nothing on its way to cover it: the ones worth chasing.
+  const behind = rent.late.filter((r) => r.pendingCents < r.balanceCents).length;
   // The title is the answer to "has everyone paid?".
   const headline = nobody
     ? "No rent to collect yet"
     : confirmCount > 0
       ? `${confirmCount} ${plural(confirmCount, "payment", "payments")} to confirm`
-      : rent.lateCents > 0
-        ? `${rent.late.length} ${plural(rent.late.length, "tenant is", "tenants are")} behind`
-        : owedCents > 0
+      : behind > 0
+        ? `${behind} ${plural(behind, "tenant is", "tenants are")} behind`
+        : rent.lateCents > 0
+          ? "Late rent is on its way"
+          : owedCents > 0
           ? "Nothing is late"
           : "All rent is in";
 

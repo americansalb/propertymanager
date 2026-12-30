@@ -45,6 +45,28 @@ export function wayLabel(way: PayWay, s: Pick<PaySettings, "otherPayLabel">): st
   return s.otherPayLabel?.trim() || "Another way";
 }
 
+/**
+ * Who really pays the bank payment fee. A tenant is only ever asked to pay
+ * it while they also have a way to pay that costs them nothing (Zelle, a
+ * check, the owner's own way). Without one, the owner covers it.
+ */
+export function feePayerFor(s: PaySettings): FeePayer {
+  return s.bankFeePaidBy === "TENANT" && offeredWays(s, false).length > 0 ? "TENANT" : "OWNER";
+}
+
+/** The same name in the middle of a sentence: "by Zelle, check or bank payment". */
+export function wayInSentence(way: PayWay, s: Pick<PaySettings, "otherPayLabel">): string {
+  if (way === "bank") return "bank payment";
+  if (way === "check") return "check";
+  return wayLabel(way, s);
+}
+
+/** "Zelle", "Zelle or check", "bank payment, Zelle or check". */
+export function listWays(ways: PayWay[], s: Pick<PaySettings, "otherPayLabel">): string {
+  const names = ways.map((w) => wayInSentence(w, s));
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
+}
+
 // ── The bank payment fee ────────────────────────────────────────────────────
 
 /** The processor's cut of an ACH bank payment: 0.8%, never more than $5. */
