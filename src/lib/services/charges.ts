@@ -1,21 +1,27 @@
 /**
  * Charges service: generate recurring rent and late fees (idempotently, run by
- * the worker tick), read a tenant's balance, and surface a landlord's late
- * rent. The money math lives in the pure core (src/lib/charges.ts).
+ * the worker tick or a rent page) and read a tenant's balance. The money math lives in the pure core (src/lib/charges.ts).
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { applyCredits } from "@/lib/services/rent";
 import {
   rentChargeForPeriod,
+  upcomingRentCharge,
+  coveredByPending,
+  shownBeforeLate,
   lateFeeForRent,
   summarizeBilling,
   chargeOpenCents,
   isOverdue,
-  daysLate,
   type LeaseForBilling,
   type ChargeView,
   type ChargeSpec,
+  type PendingMoney,
 } from "@/lib/charges";
+
+/** Narrow a generator to one owner or one lease (a page load); empty = everyone (the tick). */
+export type BillingScope = { orgId?: string; leaseId?: string };
 
 const UNIQUE_VIOLATION = "P2002";
 
@@ -64,27 +70,55 @@ async function createChargeIfNew(args: {
   }
 }
 
-/** Generate the current-month RENT charge for every active lease. Idempotent. */
-export async function generateRentCharges(asOf: Date = new Date()): Promise<number> {
+/**
+ * Generate RENT charges for every active lease: this month's, and next
+ * month's once it is close enough to pay early. Idempotent.
+ */
+export async function generateRentCharges(
+  asOf: Date = new Date(),
+  scope: BillingScope = {},
+): Promise<number> {
   const leases = await prisma.lease.findMany({
-    where: { status: "ACTIVE" },
+    where: {
+      status: "ACTIVE",
+      ...(scope.orgId ? { orgId: scope.orgId } : {}),
+      ...(scope.leaseId ? { id: scope.leaseId } : {}),
+    },
     select: LEASE_BILLING_SELECT,
   });
   let created = 0;
   for (const lease of leases) {
-    const spec = rentChargeForPeriod(lease as LeaseForBilling, asOf);
-    if (!spec) continue;
-    if (await createChargeIfNew({ leaseId: lease.id, orgId: lease.orgId, type: "RENT", spec })) {
-      created++;
+    const specs = [
+      rentChargeForPeriod(lease as LeaseForBilling, asOf),
+      upcomingRentCharge(lease as LeaseForBilling, asOf),
+    ];
+    for (const spec of specs) {
+      if (!spec) continue;
+      if (await createChargeIfNew({ leaseId: lease.id, orgId: lease.orgId, type: "RENT", spec })) {
+        created++;
+      }
     }
   }
   return created;
 }
 
-/** Add a LATE_FEE for each still-open overdue RENT charge past its grace. Idempotent. */
-export async function applyLateFees(asOf: Date = new Date()): Promise<number> {
+/**
+ * Add a LATE_FEE for each still-open overdue RENT charge past its grace.
+ * Rent covered by money already on its way (a bank payment clearing, or a
+ * payment the tenant said they sent) is left alone. Idempotent.
+ */
+export async function applyLateFees(
+  asOf: Date = new Date(),
+  scope: BillingScope = {},
+): Promise<number> {
   const rents = await prisma.charge.findMany({
-    where: { type: "RENT", status: { not: "VOID" }, dueDate: { lt: asOf } },
+    where: {
+      type: "RENT",
+      status: { not: "VOID" },
+      dueDate: { lt: asOf },
+      ...(scope.orgId ? { orgId: scope.orgId } : {}),
+      ...(scope.leaseId ? { leaseId: scope.leaseId } : {}),
+    },
     select: {
       leaseId: true,
       orgId: true,
@@ -93,18 +127,49 @@ export async function applyLateFees(asOf: Date = new Date()): Promise<number> {
       amountCents: true,
       amountPaidCents: true,
       dueDate: true,
+      createdAt: true,
       lease: { select: { lateFeeCents: true, lateFeeGraceDays: true } },
     },
   });
+  const due = rents
+    .filter((rent) => shownBeforeLate(rent, rent.lease.lateFeeGraceDays))
+    .map((rent) => ({ rent, fee: lateFeeForRent(rent as ChargeView, rent.lease, asOf) }))
+    .filter((x): x is { rent: (typeof rents)[number]; fee: ChargeSpec } => x.fee != null);
+  if (due.length === 0) return 0;
+
+  const onItsWay = await prisma.payment.findMany({
+    where: { leaseId: { in: [...new Set(due.map((x) => x.rent.leaseId))] }, status: "PROCESSING" },
+    select: { leaseId: true, amountCents: true, paidAt: true, createdAt: true },
+  });
+  const pendingByLease = new Map<string, PendingMoney[]>();
+  for (const p of onItsWay) {
+    if (!p.leaseId) continue;
+    const list = pendingByLease.get(p.leaseId) ?? [];
+    list.push({ amountCents: p.amountCents, startedOn: p.paidAt ?? p.createdAt });
+    pendingByLease.set(p.leaseId, list);
+  }
+
   let created = 0;
-  for (const rent of rents) {
-    const fee = lateFeeForRent(rent as ChargeView, rent.lease, asOf);
-    if (!fee) continue;
+  for (const { rent, fee } of due) {
+    const pending = pendingByLease.get(rent.leaseId) ?? [];
+    if (coveredByPending(rent as ChargeView, rent.lease.lateFeeGraceDays, pending)) continue;
     if (await createChargeIfNew({ leaseId: rent.leaseId, orgId: rent.orgId, type: "LATE_FEE", spec: fee })) {
       created++;
     }
   }
   return created;
+}
+
+/**
+ * Bring charges up to date for one owner or one lease. The tick does this
+ * for everyone; rent pages call it too, so what is owed is right even when
+ * the tick has not run yet.
+ */
+export async function keepChargesCurrent(scope: BillingScope, asOf: Date = new Date()): Promise<void> {
+  await generateRentCharges(asOf, scope);
+  // Money already here goes on the new rent before anything is called late.
+  await applyCredits(scope);
+  await applyLateFees(asOf, scope);
 }
 
 export type TenantBilling = {
@@ -150,68 +215,4 @@ export async function getTenantBilling(leaseId: string, asOf: Date = new Date())
       overdue: isOverdue(c as ChargeView, asOf),
     }));
   return { summary, charges };
-}
-
-export type OrgLateRent = {
-  leaseId: string;
-  unitId: string;
-  unitNumber: string;
-  propertyId: string;
-  propertyName: string;
-  tenantName: string | null;
-  openCents: number;
-  daysLate: number;
-  dueDate: Date;
-};
-
-/** Overdue rent across an org, aggregated per lease, for the dashboard queue. */
-export async function getOrgLateRent(orgId: string, asOf: Date = new Date()): Promise<OrgLateRent[]> {
-  const rents = await prisma.charge.findMany({
-    where: { orgId, type: "RENT", status: { in: ["PENDING", "PARTIALLY_PAID"] }, dueDate: { lt: asOf } },
-    select: {
-      leaseId: true,
-      amountCents: true,
-      amountPaidCents: true,
-      dueDate: true,
-      lease: {
-        select: {
-          unit: { select: { id: true, unitNumber: true, propertyId: true, property: { select: { name: true } } } },
-          tenants: {
-            orderBy: { isPrimary: "desc" },
-            take: 1,
-            select: { tenantProfile: { select: { user: { select: { firstName: true, lastName: true } } } } },
-          },
-        },
-      },
-    },
-  });
-
-  const byLease = new Map<string, OrgLateRent>();
-  for (const r of rents) {
-    const open = Math.max(0, r.amountCents - r.amountPaidCents);
-    if (open <= 0) continue;
-    const u = r.lease.unit;
-    const user = r.lease.tenants[0]?.tenantProfile.user ?? null;
-    const existing = byLease.get(r.leaseId);
-    if (existing) {
-      existing.openCents += open;
-      if (r.dueDate < existing.dueDate) {
-        existing.dueDate = r.dueDate;
-        existing.daysLate = daysLate(r.dueDate, asOf);
-      }
-    } else {
-      byLease.set(r.leaseId, {
-        leaseId: r.leaseId,
-        unitId: u.id,
-        unitNumber: u.unitNumber,
-        propertyId: u.propertyId,
-        propertyName: u.property.name,
-        tenantName: user ? `${user.firstName} ${user.lastName}` : null,
-        openCents: open,
-        daysLate: daysLate(r.dueDate, asOf),
-        dueDate: r.dueDate,
-      });
-    }
-  }
-  return [...byLease.values()];
 }

@@ -47,6 +47,11 @@ model User {
   notifications Notification[]
 }
 
+enum FeePayer {
+  OWNER
+  TENANT
+}
+
 enum OrgRole {
   OWNER
   MANAGER
@@ -65,6 +70,17 @@ model Organization {
   // under this many cents gets the job without waiting for the owner. Null
   // means the owner approves every price, emergencies included.
   emergencyLimitCents Int?
+  // How tenants pay rent. A way is offered to tenants once its details are
+  // filled in; empty means it is not offered. Bank payments are offered when
+  // the org's ConnectAccount can take them.
+  zelleContact    String? // the email or phone tenants send to
+  zelleName       String? // the name the tenant should see before sending
+  checkPayableTo  String?
+  checkDeliverTo  String? // where to mail it or drop it off
+  otherPayLabel   String? // "Venmo", "Cash"
+  otherPayDetails String?
+  // Who covers the processor's fee on a bank payment.
+  bankFeePaidBy   FeePayer @default(OWNER)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -389,9 +405,12 @@ model Payment {
   provider            PaymentProvider
   providerRef         String?         @unique // e.g. pi_…
   providerChargeRef   String?
-  method              String? // card | us_bank_account | check | cash
+  method              String? // ach | zelle | check | cash | ... (src/lib/payments.ts)
   status              PaymentStatus
+  // What goes toward the tenant's charges. A fee the tenant pays on top of
+  // it (bank payments, when the owner passes the fee on) is feeCents.
   amountCents         Int
+  feeCents            Int             @default(0)
   applicationFeeCents Int             @default(0)
   currency            String          @default("usd")
   failureCode         String?
@@ -399,6 +418,9 @@ model Payment {
   // OFFLINE payments: who wrote it down, and anything they noted (check #).
   recordedByUserId    String?
   note                String?
+  // OFFLINE payments a tenant said they sent ("I sent it"): PROCESSING until
+  // the owner confirms it arrived (SUCCEEDED) or cannot find it (FAILED).
+  reportedByUserId    String?
   // A recorded payment is never deleted. Undoing it adds negative
   // allocations and sets these, so the history keeps both rows.
   voidedAt            DateTime?
@@ -408,7 +430,7 @@ model Payment {
 
   allocations PaymentAllocation[]
 
-  @@index([orgId])
+  @@index([orgId, status])
   @@index([leaseId])
 }
 
@@ -588,6 +610,8 @@ model ConnectAccount {
   chargesEnabled   Boolean      @default(false)
   payoutsEnabled   Boolean      @default(false)
   detailsSubmitted Boolean      @default(false)
+  // The account can take ACH bank payments (us_bank_account_ach_payments).
+  bankPaymentsEnabled Boolean   @default(false)
   requirementsDue  Json         @default("[]")
   lastSyncedAt     DateTime?
   createdAt        DateTime     @default(now())

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildConfirmItems,
   buildLateRentItems,
+  buildMessageItems,
+  buildPaySetupItem,
   buildQuoteItems,
   buildSampleItem,
   buildVacancyItems,
@@ -124,14 +127,11 @@ describe("buildQuoteItems", () => {
 });
 
 describe("buildLateRentItems", () => {
-  it("names who is late and links straight to that unit's rent", () => {
+  it("names who is late and links straight to that tenant", () => {
     const [item] = buildLateRentItems([
       {
         leaseId: "l1",
-        unitId: "u1",
-        unitNumber: "B",
-        propertyId: "p1",
-        propertyName: "Linden Court",
+        place: "Unit B at Linden Court",
         tenantName: "Jordan Lee",
         openCents: 140_000,
         daysLate: 3,
@@ -140,7 +140,33 @@ describe("buildLateRentItems", () => {
     expect(item).toMatchObject({
       cls: "MONEY_TO_YOU",
       title: "Jordan Lee is 3 days late",
-      action: { href: "/landlord/properties/p1/units/u1#rent" },
+      meta: "$1,400.00 owed, Unit B at Linden Court",
+      action: { href: "/landlord/tenants/l1" },
+    });
+  });
+});
+
+describe("payments to confirm and messages", () => {
+  it("puts money waiting on the owner above money owed to them", () => {
+    const sorted = sortAttention([
+      ...buildLateRentItems([
+        { leaseId: "l1", place: "Unit B", tenantName: "Jordan Lee", openCents: 900_000, daysLate: 3 },
+      ]),
+      ...buildMessageItems([{ leaseId: "l2", who: "Sam Ortiz", place: "Unit A" }]),
+      ...buildConfirmItems([
+        { paymentId: "p1", who: "Maria Tenant", amountCents: 185_000, method: "Zelle" },
+      ]),
+      buildPaySetupItem(),
+    ]);
+    expect(sorted.map((i) => i.kind)).toEqual([
+      "confirm-payment",
+      "late-rent",
+      "message",
+      "pay-setup",
+    ]);
+    expect(sorted[0]).toMatchObject({
+      title: "Maria Tenant says they sent $1,850.00",
+      action: { href: "/landlord/rent#confirm" },
     });
   });
 });

@@ -1,10 +1,11 @@
 import { allocateOldestFirst } from "@/lib/money";
 
 /**
- * Rent received outside the app (pure). An owner writes down a payment they
- * got by Zelle, cash or check; it pays the oldest charges first. A late fee
- * is wiped when the payment shows the rent arrived on time after all, so
- * an owner who records a few days late never charges a tenant who paid.
+ * Where a payment goes (pure). Whether an owner writes down money they got
+ * by Zelle, cash or check, confirms money a tenant said they sent, or a bank
+ * payment clears: it pays the oldest charges first. A late fee is wiped when
+ * the payment shows the rent arrived on time after all, so a tenant who paid
+ * on time is never charged because the record caught up late.
  */
 
 export const PAYMENT_METHODS = {
@@ -16,6 +17,12 @@ export const PAYMENT_METHODS = {
   other: "Other",
 } as const;
 export type PaymentMethod = keyof typeof PAYMENT_METHODS;
+
+/** How a payment reads in a list. A bank payment is never written down by hand. */
+export function methodLabel(method: string | null | undefined): string {
+  if (method === "ach") return "Bank payment";
+  return (method && PAYMENT_METHODS[method as PaymentMethod]) || "Other";
+}
 
 export type ChargeForPlan = {
   id: string;

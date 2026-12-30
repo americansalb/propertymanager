@@ -32,6 +32,7 @@
     "react-dom": "^19.1.0",
     "resend": "^6.12.4",
     "sharp": "^0.35.1",
+    "stripe": "^23.4.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {

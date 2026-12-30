@@ -53,6 +53,21 @@ something else is probably two pages.
    not shown.
 10. PLAIN WORDS. Repairs, not maintenance. Home, not dashboard. "A month",
     not "/mo". Labels on every field; a placeholder is only an example.
+11. MONEY IS THE HERO. A page about money opens with one deep green block
+    (`Hero`): a quiet label, the number very large, one line under it
+    (`HeroNote`, copper only when it needs the person), and at most one
+    copper button (`heroButtonCls`). One hero per page, never two.
+12. PEOPLE HAVE FACES. A person in a list is a `PersonRow`: initials in a
+    round `Avatar`, the name, one quiet line, and on the right the number
+    with its state as a `Pill` (green fine, copper needs you, stone
+    neutral). Lists of people sit under a `ListHeading` in a `ListCard`.
+13. CHOICES ARE TILES, NOT FORMS. Picking one of a few things (how to pay,
+    who pays a fee) is a row of large tappable tiles with a mark
+    (`PayWayMark`), a title and one line. Inputs appear only after a tap
+    on Set up or Change, never as a wall of empty fields.
+14. FACTS READ LIKE A RECEIPT. Read-only facts are `Facts` with `FactLine`:
+    label left, value right, hairlines between. Things to copy (a Zelle
+    address) get a Copy chip beside them.
 
 ## The landing page
 

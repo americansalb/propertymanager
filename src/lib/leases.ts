@@ -171,3 +171,14 @@ export function tenantLeaseTerms(lease: TenantLeaseSource): TenantLeaseTerms | n
     terms.utilities.length === 0;
   return empty ? null : terms;
 }
+
+const SHORT_DATE_FMT = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+/** "Jan 1": a day in a list, where the year is obvious. */
+export function formatShortDate(date: Date): string {
+  return SHORT_DATE_FMT.format(date);
+}

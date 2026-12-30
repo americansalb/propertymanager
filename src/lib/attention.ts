@@ -12,8 +12,9 @@ import { unitTitle } from "@/lib/units";
 
 export type AttentionClass =
   | "EMERGENCY"
-  | "MONEY_ON_YOU" // money waiting on the landlord (release escrow, compare bids)
+  | "MONEY_ON_YOU" // money waiting on the landlord (confirm a payment, compare prices)
   | "MONEY_TO_YOU" // money owed to the landlord (late rent)
+  | "PEOPLE" // someone is waiting for an answer
   | "EXPIRING" // leases, credentials
   | "OPTIMIZATION" // vacancy, pricing
   | "SETUP"; // onboarding gaps, housekeeping
@@ -22,14 +23,15 @@ export const CLASS_ORDER: Record<AttentionClass, number> = {
   EMERGENCY: 0,
   MONEY_ON_YOU: 1,
   MONEY_TO_YOU: 2,
-  EXPIRING: 3,
-  OPTIMIZATION: 4,
-  SETUP: 5,
+  PEOPLE: 3,
+  EXPIRING: 4,
+  OPTIMIZATION: 5,
+  SETUP: 6,
 };
 
 export type AttentionItem = {
   id: string;
-  kind: "vacancy" | "sample" | "late-rent" | "quotes";
+  kind: "vacancy" | "sample" | "late-rent" | "quotes" | "confirm-payment" | "message" | "pay-setup";
   cls: AttentionClass;
   title: string;
   meta?: string;
@@ -80,28 +82,75 @@ export function buildVacancyItems(vacant: VacantUnitInput[]): AttentionItem[] {
 
 export type LateRentInput = {
   leaseId: string;
-  unitId: string;
-  unitNumber: string;
-  propertyId: string;
-  propertyName: string;
   tenantName: string | null;
+  /** "Unit 2F at Oakdale Duplex". */
+  place: string;
   openCents: number;
   daysLate: number;
 };
 
-/** Overdue rent: the "money owed to you" cards on the dashboard. */
+/** Overdue rent: the "money owed to you" rows on the home page. */
 export function buildLateRentItems(late: LateRentInput[]): AttentionItem[] {
   return late.map((l) => ({
     id: `late-rent:${l.leaseId}`,
     kind: "late-rent" as const,
     cls: "MONEY_TO_YOU" as const,
     title: `${l.tenantName ?? "Rent"} is ${l.daysLate} day${l.daysLate === 1 ? "" : "s"} late`,
-    meta: `${formatCents(l.openCents)} owed, ${unitTitle(l.unitNumber)} at ${l.propertyName}`,
+    meta: `${formatCents(l.openCents)} owed, ${l.place}`,
     stakeCents: l.openCents,
-    // Straight to the unit's rent, where the payment gets written down.
-    action: { label: "Open", href: `/landlord/properties/${l.propertyId}/units/${l.unitId}#rent` },
-    refId: l.propertyId,
+    // Straight to the tenant, where the payment gets written down.
+    action: { label: "Open", href: `/landlord/tenants/${l.leaseId}` },
+    refId: l.leaseId,
   }));
+}
+
+export type PaymentToConfirmInput = {
+  paymentId: string;
+  who: string;
+  amountCents: number;
+  /** "Zelle", "Check", or the owner's own way. */
+  method: string;
+};
+
+/** A tenant says they sent money: it counts once the owner sees it arrive. */
+export function buildConfirmItems(sent: PaymentToConfirmInput[]): AttentionItem[] {
+  return sent.map((p) => ({
+    id: `confirm-payment:${p.paymentId}`,
+    kind: "confirm-payment" as const,
+    cls: "MONEY_ON_YOU" as const,
+    title: `${p.who} says they sent ${formatCents(p.amountCents)}`,
+    meta: `By ${p.method}. Confirm it once you see it arrive.`,
+    stakeCents: p.amountCents,
+    action: { label: "Open", href: "/landlord/rent#confirm" },
+    refId: p.paymentId,
+  }));
+}
+
+export type MessageWaitingInput = { leaseId: string; who: string; place: string };
+
+/** The tenant wrote last: they are waiting on the owner. */
+export function buildMessageItems(waiting: MessageWaitingInput[]): AttentionItem[] {
+  return waiting.map((m) => ({
+    id: `message:${m.leaseId}`,
+    kind: "message" as const,
+    cls: "PEOPLE" as const,
+    title: `${m.who} wrote to you`,
+    meta: m.place,
+    action: { label: "Open", href: `/landlord/messages/${m.leaseId}` },
+    refId: m.leaseId,
+  }));
+}
+
+/** Tenants are on a lease but have no way to pay from their Rent page. */
+export function buildPaySetupItem(): AttentionItem {
+  return {
+    id: "pay-setup",
+    kind: "pay-setup",
+    cls: "SETUP",
+    title: "Say how your tenants pay you",
+    meta: "Add your Zelle or where a check goes. Then they can pay from their Rent page.",
+    action: { label: "Open", href: "/landlord/rent/ways" },
+  };
 }
 
 export type QuotesWaitingInput = {

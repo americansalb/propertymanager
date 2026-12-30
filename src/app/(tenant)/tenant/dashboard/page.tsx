@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/authz";
 import { getTenantHome } from "@/lib/services/tenant";
-import { getTenantBilling } from "@/lib/services/charges";
+import { getTenantBilling, keepChargesCurrent } from "@/lib/services/charges";
 import { getTenantSpots } from "@/lib/services/maintenance";
 import { SpotList } from "@/components/spots";
 import { formatCents } from "@/lib/money";
 import { formatLeaseDate } from "@/lib/leases";
-import { InfoRow, Section } from "@/components/ui";
+import { Hero, HeroNote, InfoRow, Section, heroButtonCls } from "@/components/ui";
 import { unitTitle } from "@/lib/units";
 import { IconChevronRight } from "@/components/icons";
 
@@ -42,6 +42,7 @@ export default async function TenantDashboard() {
       ? p.address1
       : `${unitTitle(home.unitNumber)}, ${p.address1}`;
   const ended = home.leaseStatus === "ENDED" || home.leaseStatus === "TERMINATED";
+  if (home.leaseStatus === "ACTIVE") await keepChargesCurrent({ leaseId: home.leaseId });
   const billing = ended ? null : await getTenantBilling(home.leaseId);
   const spots = ended ? [] : await getTenantSpots(session.userId);
   const terms = home.terms;
@@ -73,34 +74,26 @@ export default async function TenantDashboard() {
       </p>
 
       {billing && (
-        <Link
-          href="/tenant/payments"
-          className="group mt-6 flex items-center gap-4 rounded-2xl border border-stone-200 bg-white p-5 transition hover:border-patina sm:p-6"
+        <Hero
+          href={balance > 0 ? undefined : "/tenant/payments"}
+          label={balance > 0 ? "You owe" : "You owe nothing right now"}
+          value={formatCents(balance)}
         >
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm text-stone-500">
-              {balance > 0 ? "You owe" : "You owe nothing right now"}
-            </span>
-            <span className="mt-0.5 block text-3xl font-semibold tabular-nums tracking-tight text-stone-900">
-              {formatCents(balance)}
-            </span>
-            {pastDue > 0 ? (
-              <span className="mt-1 block text-sm font-medium text-red-700">
-                {formatCents(pastDue)} of it is past due
-              </span>
-            ) : balance === 0 ? (
-              <span className="mt-1 flex items-center gap-2 text-sm text-stone-600">
-                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-patina" />
-                All paid up
-              </span>
-            ) : billing.summary.nextDueDate ? (
-              <span className="mt-1 block text-sm text-stone-600">
-                Due {formatLeaseDate(billing.summary.nextDueDate)}
-              </span>
-            ) : null}
-          </span>
-          <IconChevronRight className="h-4 w-4 shrink-0 text-stone-400 transition group-hover:translate-x-0.5 group-hover:text-patina" />
-        </Link>
+          {pastDue > 0 ? (
+            <HeroNote tone="needs">{formatCents(pastDue)} of it is past due</HeroNote>
+          ) : balance === 0 ? (
+            <HeroNote>All paid up</HeroNote>
+          ) : billing.summary.nextDueDate ? (
+            <HeroNote>Due {formatLeaseDate(billing.summary.nextDueDate)}</HeroNote>
+          ) : null}
+          {balance > 0 && (
+            <div className="mt-6">
+              <Link href="/tenant/payments" className={heroButtonCls}>
+                Pay rent
+              </Link>
+            </div>
+          )}
+        </Hero>
       )}
 
       <section className="mt-5 rounded-2xl border border-stone-200 bg-white px-5 py-2 sm:px-6">

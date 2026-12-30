@@ -3,6 +3,7 @@ import { requireOrg } from "@/lib/authz";
 import { getUnit } from "@/lib/services/property";
 import { getUnitLeasePanel } from "@/lib/services/lease";
 import { getLeaseRent } from "@/lib/services/rent";
+import { keepChargesCurrent } from "@/lib/services/charges";
 import { RentPanel, type RentView } from "@/components/landlord/rent-panel";
 import { listPhotos, PHOTO_LIMITS } from "@/lib/services/photos";
 import { NotFoundError } from "@/lib/authz/api";
@@ -51,6 +52,7 @@ export default async function UnitProfilePage({
   ]);
 
   // Rent is billed only on an active lease.
+  if (panel && panel.lease.status === "ACTIVE") await keepChargesCurrent({ leaseId: panel.lease.id });
   const rentData =
     panel && panel.lease.status === "ACTIVE" ? await getLeaseRent(ctx, panel.lease.id) : null;
   const rentView: RentView | null = rentData
@@ -59,6 +61,7 @@ export default async function UnitProfilePage({
         balanceCents: rentData.balanceCents,
         pastDueCents: rentData.pastDueCents,
         charges: rentData.charges.map((c) => ({ ...c, dueDate: c.dueDate.toISOString() })),
+        pending: rentData.pending.map((p) => ({ ...p, startedOn: p.startedOn.toISOString() })),
         payments: rentData.payments.map((p) => ({ ...p, paidAt: p.paidAt?.toISOString() ?? null })),
       }
     : null;

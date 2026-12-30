@@ -8,6 +8,9 @@ import {
   daysLate,
   summarizeBilling,
   lateFeeForRent,
+  upcomingRentCharge,
+  coveredByPending,
+  shownBeforeLate,
   type LeaseForBilling,
   type ChargeView,
 } from "@/lib/charges";
@@ -139,5 +142,61 @@ describe("lateFeeForRent", () => {
   });
   it("does not charge when the lease has no late fee", () => {
     expect(lateFeeForRent(rent, { ...lease, lateFeeCents: 0 }, new Date("2026-08-01T00:00:00Z"))).toBeNull();
+  });
+});
+
+describe("rent a few days ahead, and money on its way", () => {
+  const lease = {
+    status: "ACTIVE",
+    startDate: new Date("2026-01-01T00:00:00Z"),
+    endDate: null,
+    monthlyRentCents: 185_000,
+    rentDueDay: 1,
+    lateFeeCents: 7_500,
+    lateFeeGraceDays: 5,
+  };
+  const at = (s: string) => new Date(`${s}T12:00:00Z`);
+
+  it("shows next month's rent once it is within ten days", () => {
+    expect(upcomingRentCharge(lease, at("2026-07-15"))).toBeNull();
+    expect(upcomingRentCharge(lease, at("2026-07-22"))).toMatchObject({
+      periodKey: "2026-08",
+      amountCents: 185_000,
+    });
+  });
+
+  it("does not bill past the end of the lease", () => {
+    const ending = { ...lease, endDate: new Date("2026-07-31T00:00:00Z") };
+    expect(upcomingRentCharge(ending, at("2026-07-28"))).toBeNull();
+  });
+
+  it("waits for a due day late in the month", () => {
+    expect(upcomingRentCharge({ ...lease, rentDueDay: 15 }, at("2026-07-28"))).toBeNull();
+  });
+
+  it("treats rent as covered by a payment started within the grace period", () => {
+    const rent = {
+      status: "PENDING",
+      amountCents: 185_000,
+      amountPaidCents: 0,
+      dueDate: new Date("2026-07-01T00:00:00Z"),
+    };
+    const onTime = { amountCents: 185_000, startedOn: at("2026-07-05") };
+    expect(coveredByPending(rent, 5, [onTime])).toBe(true);
+    expect(coveredByPending(rent, 5, [{ ...onTime, amountCents: 100_000 }])).toBe(false);
+    expect(coveredByPending(rent, 5, [{ ...onTime, startedOn: at("2026-07-09") }])).toBe(false);
+    expect(coveredByPending(rent, 5, [])).toBe(false);
+  });
+});
+
+describe("shownBeforeLate", () => {
+  const due = new Date("2026-12-01T00:00:00Z");
+  it("is true when the rent was on the books before the grace days ran out", () => {
+    expect(shownBeforeLate({ dueDate: due, createdAt: new Date("2026-11-21T09:00:00Z") }, 5)).toBe(true);
+    expect(shownBeforeLate({ dueDate: due, createdAt: new Date("2026-12-06T23:00:00Z") }, 5)).toBe(true);
+  });
+  it("is false when the rent was first written down after it was already late", () => {
+    expect(shownBeforeLate({ dueDate: due, createdAt: new Date("2026-12-07T00:00:00Z") }, 5)).toBe(false);
+    expect(shownBeforeLate({ dueDate: due, createdAt: new Date("2026-12-30T12:00:00Z") }, 5)).toBe(false);
   });
 });
