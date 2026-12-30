@@ -200,3 +200,14 @@ export function lateFeeForRent(
     description: `Late fee for ${periodLabel(periodKey)} rent`,
   };
 }
+
+/**
+ * A late fee is only fair when the rent was on the books before it turned
+ * late. Rent written down for the first time after its grace days ran out
+ * (a lease added late, or the first time anyone opened the page) never
+ * gets one.
+ */
+export function shownBeforeLate(rent: { dueDate: Date; createdAt: Date }, graceDays: number): boolean {
+  const graceEnd = addDaysUTC(startOfDayUTC(rent.dueDate), Math.max(0, graceDays));
+  return startOfDayUTC(rent.createdAt).getTime() <= graceEnd.getTime();
+}

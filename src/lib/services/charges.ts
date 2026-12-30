@@ -8,6 +8,7 @@ import {
   rentChargeForPeriod,
   upcomingRentCharge,
   coveredByPending,
+  shownBeforeLate,
   lateFeeForRent,
   summarizeBilling,
   chargeOpenCents,
@@ -125,10 +126,12 @@ export async function applyLateFees(
       amountCents: true,
       amountPaidCents: true,
       dueDate: true,
+      createdAt: true,
       lease: { select: { lateFeeCents: true, lateFeeGraceDays: true } },
     },
   });
   const due = rents
+    .filter((rent) => shownBeforeLate(rent, rent.lease.lateFeeGraceDays))
     .map((rent) => ({ rent, fee: lateFeeForRent(rent as ChargeView, rent.lease, asOf) }))
     .filter((x): x is { rent: (typeof rents)[number]; fee: ChargeSpec } => x.fee != null);
   if (due.length === 0) return 0;
